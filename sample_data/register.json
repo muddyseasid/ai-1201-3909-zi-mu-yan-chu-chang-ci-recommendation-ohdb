@@ -41,6 +41,10 @@
             3
           ],
           "width": 2.3,
+          "receivers": {
+            "standard": 12,
+            "loop": 6
+          },
           "dividers": [
             {
               "y": 7,
@@ -143,6 +147,13 @@
     "selection": {},
     "guard": {
       "lead": 60,
+      "handover": {
+        "default": 0,
+        "caption_receiver": 300,
+        "receiver": 300,
+        "wheelchair": 180,
+        "hearing_loop": 120
+      },
       "clearances": {
         "release-main": {
           "revision": 1,

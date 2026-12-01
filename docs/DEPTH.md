@@ -14,6 +14,7 @@
 | M5 session_order | 按分数和修订号稳定排序，翻页游标绑定代际与请求身份 | `POST /recommend-seat` | `src/captionspot/session_order/contracts.py` `src/captionspot/session_order/cursor.py` `src/captionspot/session_order/service.py` | `tests/test_session_order.py` |
 | M6 booking_receipts | 记录决定与后续结果，按窗口查阅去重后的观测 | `GET /activity` | `src/captionspot/booking_receipts/contracts.py` `src/captionspot/booking_receipts/handover.py` `src/captionspot/booking_receipts/service.py` | `tests/test_booking_receipts.py` |
 | M7 subtitle_sightlines | 核验步行通道和字幕视角并投影遮挡平面 | `POST /recommend-seat` | `src/captionspot/subtitle_sightlines/contracts.py` `src/captionspot/subtitle_sightlines/subtitle_sightlines_rules.py` | `tests/test_subtitle_sightlines.py` |
+| M8 delivery_checklist | 比对改版是否影响放票条件，裁决保留旧许可/等待重审/剔除并输出依据；无障碍交接余量；停办台账防回滚复活 | `POST /recommend-seat` `POST /checklist` `python3 -m captionspot demo --degraded` | `src/captionspot/delivery_checklist/contracts.py` `src/captionspot/delivery_checklist/service.py` `src/captionspot/matinee_cutoff/handover.py` `src/captionspot/seat_editions/service.py` | `tests/test_delivery_checklist.py` |
 
 ## 边界回归
 
@@ -27,5 +28,9 @@
 | TRAP-45 | 混合全角与表情的别名仍能回切原文 | `src/captionspot/show_aliases/service.py` | `tests/test_show_aliases.py::TestRetrieval::test_rewrite_offsets` |
 | TRAP-53 | 加入其他候选不改变已存在候选的信号 | `src/captionspot/sightline_forecast/service.py` | `tests/test_sightline_forecast.py::TestSignal::test_candidate_invariance_in_mixed_batch` |
 | TRAP-54 | 修改字典后下游不复用上一份索引 | `src/captionspot/show_aliases/service.py` | `tests/test_show_aliases.py::TestRetrieval::test_upstream_dictionary_replacement` |
+| TRAP-55 | 许可绑修订号，非放票条件的微调也会让整场因版本不符下架；需按放票条件比对沿用旧许可 | `src/captionspot/delivery_checklist/service.py` `src/captionspot/flow.py` | `tests/test_delivery_checklist.py::TestRevisionImpact::test_late_micro_revision_keeps_old_permit_and_stays_deliverable` |
+| TRAP-56 | 回滚到取消前旧代际会让 `remove` 墓碑覆盖不到的停办场复活 | `src/captionspot/seat_editions/service.py` | `tests/test_delivery_checklist.py::TestRollbackCancellationLedger::test_cancelled_show_survives_rollback_and_restart` |
+| TRAP-57 | 带无障碍设备时截票未留交接余量，余量超出仍放行 | `src/captionspot/matinee_cutoff/handover.py` `src/captionspot/matinee_cutoff/clearance.py` | `tests/test_delivery_checklist.py::TestAccessHandover::test_handover_margin_exceeded_rejects` |
+| TRAP-58 | 改版改动放票条件却跟随新版直接销售，会把未核对改版放给接收器借用者 | `src/captionspot/delivery_checklist/service.py` | `tests/test_delivery_checklist.py::TestRevisionImpact::test_release_condition_change_waits_for_rereview` |
 
-发布安装同一个版本的索引、信号、限制与排序策略。服务以一次读取获得内容和实时限制，每张回执记录使用的版本与激活代际。
+发布安装同一个版本的索引、信号、限制与排序策略。服务以一次读取获得内容和实时限制，每张回执记录使用的版本与激活代际。交付清单在同一次读取上完成修订比对、许可裁决、交接余量与停办水位核验，每条结论都带处置码与中文依据。

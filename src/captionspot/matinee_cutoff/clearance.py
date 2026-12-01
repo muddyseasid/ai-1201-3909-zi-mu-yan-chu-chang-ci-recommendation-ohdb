@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from ..model import ContractError, identifier, integer, mapping, sequence, strings
 from .contracts import Window
+from .handover import HandoverPolicy, cutoff_reason
 
 
 @dataclass(frozen=True)
@@ -11,12 +12,14 @@ class Clearance:
     roles: tuple
     regions: tuple
     lead: int
+    handover_lead: int = 0
 
 
 def compile_rules(settings):
     schedule = mapping(settings.get('clearances', {}), 'clearances')
     timings = {}
     default = integer(settings.get('lead', 0), 'lead', 0, 86400)
+    handover = HandoverPolicy.parse(settings)
     for name, raw in schedule.items():
         rule = mapping(raw, 'clearance')
         timings[identifier(name, 'clearance policy')] = Clearance(
@@ -25,8 +28,10 @@ def compile_rules(settings):
             strings(rule.get('roles', []), 'clearance roles'),
             strings(rule.get('regions', []), 'clearance regions'),
             integer(rule.get('lead', default), 'lead', 0, 86400),
+            integer(rule.get('handover_lead', rule.get('handover_margin', 0)),
+                    'clearance handover lead', 0, 86400),
         )
-    return timings, default
+    return timings, default, handover
 
 
 def permit_override(claim, requirement, request):
@@ -47,11 +52,12 @@ def permit_override(claim, requirement, request):
 
 
 def evaluate(row, request, rules):
-    controls, baseline_lead = rules
+    controls, baseline_lead, handover = rules
     content = row['attributes']
     label = content.get('clearance')
     if label is None:
-        return None if request.at + baseline_lead < row['ends'] else 'MISSED_RELEASE_CUTOFF'
+        margin = handover.margin_for(request)
+        return cutoff_reason(request.at, row['ends'], baseline_lead, margin)
     code = identifier(label, 'clearance key')
     requirement = controls.get(code)
     if requirement is None:
@@ -64,8 +70,10 @@ def evaluate(row, request, rules):
         return 'UNVERIFIED_DISCLOSURE'
     if permit_override(content.get('release_exceptions',[]),requirement,request):
         return 'UNVERIFIED_DISCLOSURE'
-    if request.at + requirement.lead >= row['ends']:
-        return 'MISSED_RELEASE_CUTOFF'
+    margin = handover.margin_for(request, requirement)
+    reason = cutoff_reason(request.at, row['ends'], requirement.lead, margin)
+    if reason is not None:
+        return reason
     if restriction := content.get('release_window'):
         if not Window.parse(restriction).includes(request.at):
             return 'UNVERIFIED_DISCLOSURE'

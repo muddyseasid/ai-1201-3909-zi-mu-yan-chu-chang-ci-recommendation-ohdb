@@ -12,6 +12,8 @@ from .session_order.service import choose_with_metrics, validate as validate_pan
 from .booking_receipts.contracts import RunKey, rolling_funnel
 from .booking_receipts.service import Receipts
 from .subtitle_sightlines.service import assess, validate as validate_operation
+from .delivery_checklist.contracts import RETAIN
+from .delivery_checklist.service import build_checklist
 
 
 def prepared(records, policy, base, changed):
@@ -26,10 +28,32 @@ def coordinates(book):
     return dict(version=book.version,epoch=book.epoch,digest=book.digest)
 
 
-def produce(snapshot, ask, journal):
+def _retain_evidence(hit, entry):
+    if entry is None:
+        return hit
+    marker = {'type': 'clearance_retain', 'code': entry['code'],
+              'permit': entry['permit']['name'],
+              'approved_revision': entry['permit']['pinned_revision'],
+              'revision': entry['revision'], 'basis': entry['basis']}
+    return replace(hit, evidence=(*hit.evidence, marker))
+
+
+def produce(snapshot, ask, journal, lineage=None):
     inspection, excluded = available(snapshot,ask)
+    checklist = build_checklist(snapshot, ask, lineage=lineage)
+    # 改版未触及放票条件时，清单裁决“沿用旧许可保留”：把该修订行并入召回集合，
+    # 其余等待重审/剔除的条目仍由既有截票与运营闸门排除。
+    inspection = dict(inspection)
+    retained = {}
+    for entry in checklist['entries']:
+        if (entry['disposition'] == RETAIN and entry.get('via') == 'old_permit'
+                and entry['key'] in snapshot.rows and entry['key'] not in inspection):
+            inspection[entry['key']] = snapshot.rows[entry['key']]
+            retained[entry['key']] = entry
     view = replace(snapshot,rows=inspection)
     results, evidence = inspect_query(view,ask)
+    if retained:
+        results = [_retain_evidence(hit, retained.get(hit.key)) for hit in results]
     window = epoch_horizon(view,ask.at)
     traffic = journal.observations(view.epoch,window['first_observation'],window['before'])
     lane, scorecard, descriptions = distribution(view,ask,results,traffic)
@@ -39,7 +63,8 @@ def produce(snapshot, ask, journal):
     output['route'] = lane.lane
     output['observation_window'] = window
     output.update(digest=view.digest,search=evidence,at=ask.at,filtered=reasons,recalled=len(results),
-                  signals=asdict(descriptions),experiment=lane.experiment,bucket=lane.bucket,route_reason=lane.reason)
+                  signals=asdict(descriptions),experiment=lane.experiment,bucket=lane.bucket,route_reason=lane.reason,
+                  checklist=checklist)
     return output
 
 
@@ -62,19 +87,24 @@ class Desk:
                 'history':self.catalog.history(),'recent':self.receipts.timeline(picked,0,20)}
 
     def find(self, instruction):
-        mesh = Request.parse(instruction)
+        mesh = instruction if isinstance(instruction, Request) else Request.parse(instruction)
         for _ in (0,1,2):
             view = self.catalog.read()
             receipt = RunKey.build(mesh,view)
             answer = self.receipts.replay(receipt)
             if answer is None:
-                answer = produce(view,mesh,self.receipts)
+                answer = produce(view,mesh,self.receipts,lineage=self.catalog.revision_row)
                 if self.catalog.read().epoch != view.epoch:
                     continue
                 answer = self.receipts.save(receipt,answer['route'],answer)
             if self.catalog.read().epoch == view.epoch:
                 return answer
         raise Conflict('CATALOG_MOVED_DURING_REQUEST')
+
+    def checklist(self, instruction):
+        mesh = instruction if isinstance(instruction, Request) else Request.parse(instruction)
+        view = self.catalog.read()
+        return build_checklist(view, mesh, lineage=self.catalog.revision_row)
 
     def funnel(self, request):
         latest = self.catalog.read()

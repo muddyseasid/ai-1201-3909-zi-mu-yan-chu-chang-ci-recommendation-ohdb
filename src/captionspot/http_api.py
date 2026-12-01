@@ -20,6 +20,8 @@ def registry(desk):
         '/rollback':Route('Restore edition',desk.catalog.restore),
         '/holds':Route('Change live restrictions',desk.catalog.hold),
         '/recommend-seat':Route('字幕演出场次推荐',desk.find),
+        '/checklist':Route('订座推荐交付清单：保留/等待/剔除依据',desk.checklist),
+        '/delivery-checklist':Route('订座推荐交付清单：保留/等待/剔除依据',desk.checklist),
         '/funnel':Route('Aggregate follow-up windows',desk.funnel),
         '/outcomes':Route('Accept observation',desk.receipts.record_outcome),
     }

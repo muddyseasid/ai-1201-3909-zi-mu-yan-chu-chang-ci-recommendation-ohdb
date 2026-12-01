@@ -40,6 +40,10 @@
             3
           ],
           "width": 2.3,
+          "receivers": {
+            "standard": 12,
+            "loop": 6
+          },
           "dividers": [
             {
               "y": 7,

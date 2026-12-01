@@ -20,7 +20,8 @@ def configure(rule):
 
 def request_anchor(snapshot, request):
     return fingerprint([snapshot.version, snapshot.epoch, snapshot.digest, request.at, request.query,
-                        request.actor, request.region, sorted(request.roles), request.facets, request.follow_up])
+                        request.actor, request.region, sorted(request.roles), request.facets,
+                        sorted(request.devices), request.follow_up])
 
 
 def decode(cursor, anchor):

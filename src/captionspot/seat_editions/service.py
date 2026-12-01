@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS movement (
 CREATE TABLE IF NOT EXISTS restriction (
     name TEXT PRIMARY KEY, turn INTEGER NOT NULL, frozen INTEGER NOT NULL, summary TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cancellation (
+    name TEXT PRIMARY KEY, serial INTEGER NOT NULL, turn INTEGER NOT NULL,
+    issuer TEXT NOT NULL, title TEXT NOT NULL DEFAULT ''
+);
 CREATE INDEX IF NOT EXISTS previous_ranges ON commit_log(base);
 '''
 
@@ -111,10 +115,27 @@ class Catalog:
         with self.database.enter() as db:
             epoch, version = head(db)
             parent, options, index, digest = meta(db,version)
-            entries,_ = reconstruct(db,version)
+            entries, revisions = reconstruct(db,version)
             freezes = {key:dict(revision=turn,blocked=bool(deny),reason=info)
                        for key,turn,deny,info in db.execute('SELECT * FROM restriction')}
-        return Snapshot(epoch,version,parent,digest,json.loads(index),json.loads(options),freezes,entries)
+            cancellations = {name:dict(revision=serial,epoch=turn,operator=issuer,title=title)
+                             for name,serial,turn,issuer,title in db.execute(
+                                 'SELECT name,serial,turn,issuer,title FROM cancellation')}
+        # 停办台账独立于版本血统：回滚到取消之前的代际时，墓碑水位仍然生效，
+        # 已停办场次不得随旧版内容复活；只有以更高修订号重新登记才会再次可见。
+        for key, stamp in cancellations.items():
+            if key in entries and revisions.get(key, 0) <= stamp['revision']:
+                entries.pop(key)
+        return Snapshot(epoch,version,parent,digest,json.loads(index),json.loads(options),
+                        freezes,entries,cancellations)
+
+    def revision_row(self, key, revision):
+        """读取某业务键指定修订号的完整登记行，供放票许可改版比对。"""
+        with self.database.enter() as db:
+            result = db.execute(
+                'SELECT data FROM entries WHERE item=? AND serial=? AND data IS NOT NULL '
+                'ORDER BY link DESC LIMIT 1', (key, revision)).fetchone()
+        return json.loads(result[0]) if result else None
 
     def promote(self, record):
         commands = parse_changes(mapping(record,'change transaction'))
@@ -122,6 +143,8 @@ class Catalog:
             epoch, parent = guard_sequence(db,record)
             _, config, current_image, seal = meta(db,parent)
             entries, certs = reconstruct(db,parent)
+            removed_titles = {key: str(entries.get(key, {}).get('title', ''))
+                              for key in commands.removed}
             mutations = apply(commands,entries,certs)
             policy = mapping(record.get('policy',json.loads(config)),'release options')
             if len(entries)>3000:
@@ -129,13 +152,20 @@ class Catalog:
             compiled = self.assemble(entries,policy,json.loads(current_image),{key for key,_,_ in mutations})
             token = fingerprint({'entries':entries,'certificates':certs,'options':policy,'search':compiled})
             stats = {'digest':token,'rejected':commands.rejected,'accepted':len(commands.records),'removed':len(commands.removed)}
+            who = identifier(record.get('operator','desk'),'issuer')
             if token==seal:
                 return stats | dict(epoch=epoch,version=parent,unchanged=True)
             generation = db.execute('INSERT INTO commit_log(base,configuration,search,hash) VALUES (?,?,?,?)',
                                     (parent,encoded(policy),encoded(compiled),token)).lastrowid
             db.executemany('INSERT INTO entries VALUES (?,?,?,?)', ((generation,*row) for row in mutations))
-            who = identifier(record.get('operator','desk'),'issuer')
-            return stats | dict(epoch=shift(db,generation,'publish',who),version=generation)
+            epoch_now = shift(db,generation,'publish',who)
+            for key, serial in commands.removed.items():
+                db.execute('''INSERT INTO cancellation(name,serial,turn,issuer,title)
+                              VALUES (?,?,?,?,?)
+                              ON CONFLICT(name) DO UPDATE SET serial=excluded.serial, turn=excluded.turn,
+                                  issuer=excluded.issuer, title=excluded.title''',
+                           (key, serial, epoch_now, who, removed_titles.get(key, '')))
+            return stats | dict(epoch=epoch_now,version=generation)
 
     def restore(self, record):
         target = integer(record.get('version'),'version',1)

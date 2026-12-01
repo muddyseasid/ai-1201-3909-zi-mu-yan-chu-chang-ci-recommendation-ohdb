@@ -97,6 +97,7 @@ REQUEST = {
     'query':('',partial(text,limit=512,blank=True)), 'at':(None,integer),
     'region':('central',identifier), 'actor':('desk',identifier),
     'roles':((),partial(strings,size=16)), 'facets':({},facets),
+    'devices':((),partial(strings,size=16)),
     'follow_up':('',partial(text,blank=True)), 'limit':(5,partial(integer,minimum=1,maximum=30)),
     'cursor':('',partial(text,limit=600,blank=True)),
 }
@@ -110,6 +111,7 @@ class Request:
     actor: str = 'desk'
     roles: tuple = ()
     facets: dict = field(default_factory=dict)
+    devices: tuple = ()
     follow_up: str = ''
     limit: int = 5
     request_id: str = ''

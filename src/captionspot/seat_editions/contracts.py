@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 from ..model import ContractError, identifier, integer, mapping, record, sequence
@@ -14,6 +14,7 @@ class Snapshot:
     policy: Mapping
     holds: Mapping
     rows: Mapping
+    cancellations: Mapping = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
